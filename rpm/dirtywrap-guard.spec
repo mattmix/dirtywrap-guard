@@ -35,7 +35,7 @@
 %endif
 
 Name:           dirtywrap-guard
-Version:        0.1.0
+Version:        0.2.0
 Release:        2%{?dist}
 Summary:        eBPF LSM mitigation for CVE-2026-145930 ("Dirty Wrap" kTLS local root)
 
