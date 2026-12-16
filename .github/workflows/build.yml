@@ -72,12 +72,11 @@ jobs:
       matrix:
         include:
           - name: el8
-            image: rockylinux:8
+            image: quay.io/rockylinux/rockylinux:8
           - name: el9
-            image: rockylinux:9
+            image: quay.io/rockylinux/rockylinux:9
           - name: el10
-            image: rockylinux:10
-          # Fedora: add `- name: f44 / image: quay.io/fedora/fedora:44` if desired.
+            image: quay.io/rockylinux/rockylinux:10
     name: rpm ${{ matrix.name }}
     runs-on: ubuntu-latest
     container:
