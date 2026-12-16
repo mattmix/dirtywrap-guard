@@ -1,30 +1,30 @@
 # dirtywrap-guard - live eBPF LSM stopgap for CVE-2026-145930 ("Dirty Wrap")
 #
 # Internal-infrastructure spec. It is NOT distribution-policy clean:
-# %build downloads pinned build inputs from the network
-#   * rustup + rust %{rust_stable} + %{rust_nightly} (aya 0.16 requires
+# the build stage downloads pinned build inputs from the network
+#   * rustup + pinned stable rust and a pinned nightly (aya 0.16 requires
 #     rustc >= 1.98; the EL8/EL9 distro rust toolchains are far older, and
-#     the BPF target needs a nightly with -Z build-std)
-#   * bpf-linker %{bpf_linker_v} (static musl binary; no LLVM needed)
+#     the BPF target needs nightly with -Z build-std)
+#   * bpf-linker (static musl binary; no LLVM needed)
 #   * crates.io dependencies (per Cargo.lock)
-# For air-gacked mock/Koji buildroots, pre-seed them: `cargo vendor` plus
+# For air-gapped mock/Koji buildroots, pre-seed them: "cargo vendor" plus
 # the toolchain tarballs into SOURCES (see the commented lines below), and
 # switch cargo invocations to --offline.
 #
 # Build on any target distro container, e.g.:
-#   dnf install -y rpm-build systemd-devel gcc tar zstd
+#   dnf install -y rpm-build systemd systemd-devel gcc tar zstd
 #   rpmbuild -bb --define "_topdir $PWD/rpmbuild" rpm/dirtywrap-guard.spec
 
 %global rust_stable   1.100.1
 %global rust_nightly  nightly-2026-12-15
 %global bpf_linker_v  0.13.0
 
-# Where the throwaway toolchain lives during the build (kept out of
-# %buildroot; shared by %build and %check).
+# Where the throwaway toolchain lives during the build (kept out of the
+# install root; shared by the build and check stages).
 %global tcdir %{_builddir}/.toolchain
 
-# Common environment for the pinned toolchain; first line of %build/%check.
-%global tcenv export HOME=%{tcdir} RUSTUP_HOME=%{tcdir}/rustup CARGO_HOME=%{tcdir}/cargo; export PATH=%{tcdir}/cargo/bin:$PATH; mkdir -p %tcdir
+# Common environment for the pinned toolchain; first line of build/check.
+%global tcenv export RUSTUP_HOME=%{tcdir}/rustup CARGO_HOME=%{tcdir}/cargo; export PATH=%{tcdir}/cargo/bin:$PATH; mkdir -p %{tcdir}
 
 %ifarch aarch64
 %global rustup_triple aarch64-unknown-linux-gnu
@@ -36,7 +36,7 @@
 
 Name:           dirtywrap-guard
 Version:        0.1.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        eBPF LSM mitigation for CVE-2026-145930 ("Dirty Wrap" kTLS local root)
 
 License:        MIT OR Apache-2.0
@@ -88,7 +88,8 @@ if ! command -v bpf-linker >/dev/null; then
     curl -sSfL -o %{tcdir}/bpf-linker.tar.zst \
       "https://github.com/aya-rs/bpf-linker/releases/download/v%{bpf_linker_v}/%{linker_asset}.tar.zst"
     mkdir -p %{tcdir}/bl
-    tar -C %{tcdir}/bl --zstd -xf %{tcdir}/bpf-linker.tar.zst
+    # EL8 tar predates the --zstd filter (tar 1.30); decompress explicitly.
+    zstd -dc %{tcdir}/bpf-linker.tar.zst | tar -C %{tcdir}/bl -xf -
     install -m 0755 "$(find %{tcdir}/bl -name bpf-linker -type f | head -1)" \
       %{tcdir}/cargo/bin/bpf-linker
 fi
@@ -129,7 +130,15 @@ install -D -m 0644 deploy/verify.sh %{buildroot}%{_datadir}/dirtywrap-guard/veri
 %attr(0755,root,root) %{_datadir}/dirtywrap-guard/verify.sh
 
 %changelog
-* Tue Dec 16 2026 Security Team <sec@example.invalid> - 0.1.0-1
+* Wed Dec 16 2026 Security Team <sec@example.invalid> - 0.1.0-2
+- Fix BPF verifier rejection on RHEL 8 (and kernels >= 5.17): the audit
+  Event's 7 trailing padding bytes were never written, so
+  bpf_ringbuf_output() failed with "invalid indirect read from stack";
+  padding is now an explicit zeroed field. Verified against the el8
+  verifier error byte-for-byte.
+- Add tools/stackcheck.py (verifier stack-init simulation) to CI.
+
+* Wed Dec 16 2026 Security Team <sec@example.invalid> - 0.1.0-1
 - Initial packaging: eBPF LSM stopgap for CVE-2026-145930 ("Dirty Wrap").
 - Pinned rust/bpf-linker bootstrapped at build time (EL8/EL9 rust is too
   old for aya 0.16; BPF target needs nightly + bpf-linker).

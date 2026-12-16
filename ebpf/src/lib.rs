@@ -75,6 +75,14 @@ const TASK_COMM_LEN: usize = 16;
 
 /// One audit record per intercepted setsockopt(). Keep in sync with the
 /// decoder in `agent/src/main.rs`.
+///
+/// NOTE: `comm` (align 1) ends at byte 41, so `#[repr(C)]` rounds the struct
+/// to 48 bytes with a 7-byte tail gap. The BPF verifier rejects handing any
+/// never-written stack byte to a helper ("invalid indirect read from stack"),
+/// and LLVM does *not* materialize stores for implicit padding (a struct
+/// literal or `Default::default()` leaves it uninitialized). So the padding
+/// is an explicit field that `emit()` writes — that is the only codegen the
+/// verifier accepts, on RHEL 8 and mainline alike.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Event {
@@ -85,6 +93,7 @@ pub struct Event {
     pub optname: u32, // setsockopt() `optname` argument
     pub decision: u8, // DEC_*
     pub comm: [u8; TASK_COMM_LEN],
+    pub pad: [u8; 7], // explicit tail padding; keeps every byte written
 }
 
 /// Policy configuration, written by the agent before the program is attached.
@@ -124,15 +133,18 @@ fn cgroup_id() -> u64 {
 
 #[inline(always)]
 fn emit(decision: u8, level: c_int, optname: c_int) {
-    let event = Event {
-        cgroup_id: cgroup_id(),
-        tgid: (bpf_get_current_pid_tgid() >> 32) as u32,
-        uid: (bpf_get_current_uid_gid() & 0xffff_ffff) as u32,
-        level: level as u32,
-        optname: optname as u32,
-        decision,
-        comm: bpf_get_current_comm().unwrap_or([0; TASK_COMM_LEN]),
-    };
+    let mut event = Event::default();
+    event.cgroup_id = cgroup_id();
+    event.tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    event.uid = (bpf_get_current_uid_gid() & 0xffff_ffff) as u32;
+    event.level = level as u32;
+    event.optname = optname as u32;
+    event.decision = decision;
+    event.comm = bpf_get_current_comm().unwrap_or([0; TASK_COMM_LEN]);
+    // MUST stay: the verifier requires every byte of the 48-byte window
+    // handed to bpf_ringbuf_output() to have been written. `pad` exists
+    // precisely because Default/literals never store implicit padding.
+    event.pad = [0u8; 7];
     let _ = EVENTS.output(&event, 0);
 }
 
