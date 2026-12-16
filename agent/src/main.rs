@@ -175,7 +175,7 @@ fn opt_name(level: u32, optname: u32) -> String {
     const TLS_RX: u32 = 2;
     const SOL_TCP: u32 = 6;
     const TCP_ULP: u32 = 31;
-    const SOL_TLS: u32 = 279;
+    const SOL_TLS: u32 = 282;
     match (level, optname) {
         (SOL_TLS, TLS_TX) => "SOL_TLS/TLS_TX".into(),
         (SOL_TLS, TLS_RX) => "SOL_TLS/TLS_RX".into(),

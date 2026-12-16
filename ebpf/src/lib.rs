@@ -43,7 +43,7 @@ use aya_ebpf::{
 // --- UAPI constants (include/uapi/linux/tcp.h, include/uapi/linux/tls.h) ---
 const SOL_TCP: c_int = 6;
 const TCP_ULP: c_int = 31;
-const SOL_TLS: c_int = 279;
+const SOL_TLS: c_int = 282;
 const EPERM: c_int = 1;
 
 // --- CONFIG map layout (Array<u32>) ---
