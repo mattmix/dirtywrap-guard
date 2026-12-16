@@ -1,0 +1,112 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Fast gate: compile the eBPF object, build + unit-test the agent.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Warn if Cargo.lock is not committed
+        run: |
+          if [ ! -f Cargo.lock ]; then
+            echo "::warning::Cargo.lock not committed; builds will not be reproducible. Commit it (binary project)."
+          fi
+
+      - name: Install bpf-linker
+        run: |
+          ver=0.13.0
+          curl -sSfL -o bl.tar.zst \
+            "https://github.com/aya-rs/bpf-linker/releases/download/v${ver}/bpf-linker-x86_64-unknown-linux-musl.tar.zst"
+          mkdir -p "$HOME/.local/bin"
+          tar --zstd -xf bl.tar.zst
+          find . -maxdepth 3 -name bpf-linker -type f -exec mv {} "$HOME/.local/bin/bpf-linker" \;
+          chmod +x "$HOME/.local/bin/bpf-linker"
+          "$HOME/.local/bin/bpf-linker" --version
+
+      - name: Build eBPF program (bpfel target)
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src
+          PATH="$HOME/.local/bin:$PATH" cargo +nightly build -p dirtywrap-guard-ebpf \
+            --release --target bpfel-unknown-none
+
+      - name: Build agent + run unit/object tests
+        run: cargo test --release
+
+      - name: Lint shell
+        run: bash -n deploy/verify.sh
+
+  # Build the RPM on every target distribution's own container, including
+  # the el8 backport quirks. The spec bootstraps its pinned toolchain.
+  rpm:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: el8
+            image: rockylinux:8
+          - name: el9
+            image: rockylinux:9
+          - name: el10
+            image: rockylinux:10
+          # Fedora: add `- name: f44 / image: quay.io/fedora/fedora:44` if desired.
+    name: rpm ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          # macros.systemd ships in `systemd` on EL8-10; systemd-devel is a
+          # belt-and-braces addition for %_unitdir/pkgconfig definitions.
+          dnf install -y rpm-build systemd systemd-devel gcc tar zstd
+
+      - name: Create source tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' agent/Cargo.toml | head -n1)"
+          mkdir -p rpmbuild/{SOURCES,SPECS,BUILD,RPMS,SRPMS}
+          stage="dirtywrap-guard-${ver}"
+          rm -rf "$stage" && mkdir -p "$stage"
+          # explicit allow-list: no .git/.github/target in the tarball
+          items=(.cargo .gitignore Cargo.toml agent ebpf deploy rpm
+                 LICENSE-MIT LICENSE-APACHE README.md)
+          [ -f Cargo.lock ] && items+=(Cargo.lock)
+          cp -a "${items[@]}" "$stage/"
+          tar -czf "rpmbuild/SOURCES/${stage}.tar.gz" "$stage"
+          rm -rf "$stage"
+
+      - name: Build RPM
+        shell: bash
+        run: |
+          rpmbuild -bb --define "_topdir $GITHUB_WORKSPACE/rpmbuild" \
+            rpm/dirtywrap-guard.spec
+
+      - name: Upload RPMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: dirtywrap-guard-${{ matrix.name }}
+          path: rpmbuild/RPMS/**/*.rpm
+          if-no-files-found: error

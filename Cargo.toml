@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["agent", "ebpf"]
+# The eBPF crate is no_std + cdylib and must be built for bpfel-unknown-none
+# with bpf-linker (see README); exclude it from host-target workspace builds.
+default-members = ["agent"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,17 @@
+[package]
+name = "dirtywrap-guard-ebpf"
+version = "0.1.0"
+edition = "2021" # no_std BPF crate: stays on 2021 so host-target `cargo check` works without panic=abort
+license = "MIT OR Apache-2.0"
+description = "In-kernel eBPF LSM program blocking CVE-2026-145930 (Dirty Wrap) kTLS exploitation"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+aya-ebpf = { version = "0.3", default-features = false }
+
+[lints]
+rust.unused = "deny"

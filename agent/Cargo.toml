@@ -1,0 +1,15 @@
+[package]
+name = "dirtywrap-guard-agent"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Loads the dirtywrap-guard eBPF LSM mitigation for CVE-2026-145930 (Dirty Wrap) and audits blocked attempts"
+publish = false
+
+[dependencies]
+aya = "0.16"
+anyhow = "1"
+libc = "0.2"
+
+[dev-dependencies]
+aya-obj = "0.6"

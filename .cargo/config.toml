@@ -1,0 +1,10 @@
+# Used when building the eBPF program for the BPF VM target:
+#   cargo +nightly build -p dirtywrap-guard-ebpf --release --target bpfel-unknown-none
+# The `bpf-linker` binary must be on $PATH (cargo install bpf-linker).
+[target.bpfel-unknown-none]
+linker = "bpf-linker"
+
+[unstable]
+build-std = ["core"]
+build-std-panic = "abort"
+build-std-targets = ["bpfel-unknown-none"]

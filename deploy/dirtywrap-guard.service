@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[Unit]
+Description=dirtywrap-guard - kTLS mitigation for CVE-2026-145930 ("Dirty Wrap")
+Documentation=https://www.openwall.com/lists/oss-security/2026-12-16/3
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/dirtywrap-guard-agent
+Restart=always
+RestartSec=1
+# Loading a BPF LSM program needs CAP_BPF (+CAP_PERFMON on some kernels)
+# and CAP_MAC_ADMIN. We run the agent with full privileges to stay immune
+# to kernel-version differences in the exact checks; for a tighter setup
+# the capabilities above suffice on current kernels (keep User=root).
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# Audit stream: journalctl -u dirtywrap-guard
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
