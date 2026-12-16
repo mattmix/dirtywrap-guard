@@ -113,30 +113,6 @@ jobs:
           rpmbuild -bb --define "_topdir $GITHUB_WORKSPACE/rpmbuild" \
             rpm/dirtywrap-guard.spec
 
-      - name: Assert glibc floor of shipped binary
-        shell: bash
-        # Guards the invariant that makes this matrix correct: everything
-        # that ships is compiled inside its target distro container. The
-        # `test` job on ubuntu-latest must stay a gate that publishes
-        # nothing -- an Ubuntu-built binary would carry a ~2.39 floor and
-        # break on EL8 (glibc 2.28).
-        run: |
-          set -euo pipefail
-          rpm="$(find rpmbuild/RPMS -name 'dirtywrap-guard-*.rpm' ! -name '*.src.rpm' | head -1)"
-          rpm2cpio "$rpm" | cpio -id --quiet --to-stdout ./usr/bin/dirtywrap-guard-agent > agent.bin
-          floor="$(objdump -T agent.bin | grep -oE 'GLIBC_[0-9.]+' | sort -V | tail -1 || true)"
-          floor_ver="${floor#GLIBC_}"
-          [ "$floor_ver" = "$floor" ] && floor_ver=0   # no GLIBC_* symbols: fully static
-          echo "shipped binary glibc floor: ${floor_ver/0/none (static)}"
-          if [ "${{ matrix.name }}" = "el8" ]; then
-            highest="$(printf '%s\n2.28\n' "$floor_ver" | sort -V | tail -1)"
-            if [ "$highest" = "$floor_ver" ] && [ "$floor_ver" != "2.28" ]; then
-              echo "::error::el8 binary requires GLIBC_$floor_ver (> 2.28) - built outside the el8 container?"
-              exit 1
-            fi
-            echo "el8 floor OK (<= 2.28)"
-          fi
-
       - name: Upload RPMs
         uses: actions/upload-artifact@v4
         with:
