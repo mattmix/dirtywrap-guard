@@ -97,6 +97,30 @@ rollback. The guard does not survive reboot; the kernel patch must.
 | `--allow-cgroup PATH` | exempt one service's cgroup v2 leaf, e.g. `/sys/fs/cgroup/system.slice/nginx.service` — preferred way to run a legitimate kTLS server |
 | `--allow-root` | allow host root (init-ns uid 0); container roots stay blocked |
 | `--allow-ulp-attach` | stop blocking `TCP_ULP` (only needed for other ULP users such as SMC; `SOL_TLS` stays blocked) |
+| `--allow-user NAME` | exempt one host account, resolved to its uid on each node at startup (repeatable); combines with the modes above |
+
+Set per-node options with a systemd drop-in, e.g.
+`/etc/systemd/system/dirtywrap-guard.service.d/override.conf` (the empty
+`ExecStart=` clears the packaged one; `After=nss-user-lookup.target` lets
+sssd/LDAP accounts resolve at boot):
+
+```ini
+[Unit]
+After=nss-user-lookup.target
+
+[Service]
+ExecStart=
+ExecStart=/usr/bin/dirtywrap-guard-agent --allow-user svc-ktls --allow-user nfsproxy
+```
+
+`--allow-user` names go through NSS, so `/etc/passwd`, sssd and LDAP
+accounts all resolve. A name that doesn't resolve on a node is logged and
+stays blocked; the guard still attaches. Names are resolved once, so restart
+the guard after creating or renumbering an exempt account. Only the host uid
+is matched: a user namespace can't produce an exempt uid unless
+`/etc/subuid` hands one out. The static musl build reads `/etc/passwd` only,
+without sssd/LDAP. Use the RPM's glibc build where accounts come from a
+directory.
 
 ## Limitations
 

@@ -49,14 +49,14 @@ const EPERM: c_int = 1;
 // --- CONFIG map layout (Array<u32>) ---
 /// Policy mode, see MODE_* below. Default 0 (most restrictive).
 const CFG_MODE: u32 = 0;
-/// Bit flags. FLAG_ALLOW_TCP_ULP relaxes the TCP_ULP block.
+/// Bit flags, see FLAG_* below.
 const CFG_FLAGS: u32 = 1;
 
 const MODE_DENY_ALL: u32 = 0; // block all user-space kTLS setup (equivalent to upstream mitigation)
 const MODE_ALLOW_HOST_ROOT: u32 = 1; // additionally allow real host root (init-ns uid 0)
 const MODE_MONITOR: u32 = 2; // observe and audit only, never block
 
-const FLAG_ALLOW_TCP_ULP: u32 = 1 << 0;
+const FLAG_ALLOW_TCP_ULP: u32 = 1 << 0; // relax the TCP_ULP block
 
 // --- STATS map layout (Array<u64>) ---
 const STAT_HITS: u32 = 0; // kTLS-related setsockopt() calls seen
@@ -64,12 +64,14 @@ const STAT_BLOCKED: u32 = 1; // calls denied with EPERM
 const STAT_ALLOWED_ROOT: u32 = 2;
 const STAT_ALLOWED_CGROUP: u32 = 3;
 const STAT_MONITOR_HITS: u32 = 4;
+const STAT_ALLOWED_USER: u32 = 5;
 
 // --- event decisions (reported to user space over the ring buffer) ---
 const DEC_MONITOR: u8 = 0;
 const DEC_BLOCKED: u8 = 1;
 const DEC_ALLOW_ROOT: u8 = 2;
 const DEC_ALLOW_CGROUP: u8 = 3;
+const DEC_ALLOW_USER: u8 = 4;
 
 const TASK_COMM_LEN: usize = 16;
 
@@ -104,9 +106,14 @@ static CONFIG: Array<u32> = Array::with_max_entries(2, 0);
 #[map]
 static CGROUP_ALLOW: HashMap<u64, u8> = HashMap::with_max_entries(64, 0);
 
+/// Host (init user namespace) uids exempted from the block. The agent fills
+/// it from `--allow-user NAME`, resolving each name on the node at startup.
+#[map]
+static UID_ALLOW: HashMap<u32, u8> = HashMap::with_max_entries(64, 0);
+
 /// Counters, see STAT_* above.
 #[map]
-static STATS: Array<u64> = Array::with_max_entries(5, 0);
+static STATS: Array<u64> = Array::with_max_entries(6, 0);
 
 /// Audit stream consumed by the user-space agent.
 #[map]
@@ -193,16 +200,21 @@ unsafe fn try_block_ktls(ctx: LsmContext) -> Result<c_int, c_int> {
         return Ok(0);
     }
 
-    if mode == MODE_ALLOW_HOST_ROOT {
-        // bpf_get_current_uid_gid() returns the *global* (init user
-        // namespace) uid, so "root" inside a user namespace does NOT match:
-        // container-based attackers stay blocked.
-        let uid = (bpf_get_current_uid_gid() & 0xffff_ffff) as u32;
-        if uid == 0 {
-            bump(STAT_ALLOWED_ROOT);
-            emit(DEC_ALLOW_ROOT, level, optname);
-            return Ok(0);
-        }
+    // bpf_get_current_uid_gid() returns the *global* (init user namespace)
+    // uid, so uids inside a user namespace do NOT match by their in-namespace
+    // value: userns containers (mapped to high host uids) stay blocked.
+    let uid = (bpf_get_current_uid_gid() & 0xffff_ffff) as u32;
+
+    if mode == MODE_ALLOW_HOST_ROOT && uid == 0 {
+        bump(STAT_ALLOWED_ROOT);
+        emit(DEC_ALLOW_ROOT, level, optname);
+        return Ok(0);
+    }
+
+    if UID_ALLOW.get_ptr(&uid).is_some() {
+        bump(STAT_ALLOWED_USER);
+        emit(DEC_ALLOW_USER, level, optname);
+        return Ok(0);
     }
 
     // Deny: setsockopt() fails with EPERM, no kTLS socket exists, and the

@@ -38,14 +38,16 @@ const DEC_MONITOR: u8 = 0;
 const DEC_BLOCKED: u8 = 1;
 const DEC_ALLOW_ROOT: u8 = 2;
 const DEC_ALLOW_CGROUP: u8 = 3;
+const DEC_ALLOW_USER: u8 = 4;
 
-const STATS_LEN: usize = 5;
+const STATS_LEN: usize = 6;
 const STAT_NAMES: [&str; STATS_LEN] = [
     "kTLS setsockopt seen",
     "blocked",
     "allowed (host root)",
     "allowed (exempt cgroup)",
     "monitor-mode passes",
+    "allowed (exempt user)",
 ];
 
 #[cfg(test)]
@@ -73,6 +75,7 @@ struct Config {
     mode: u32,
     flags: u32,
     allow_cgroups: Vec<u64>,
+    allow_users: Vec<String>,
 }
 
 fn usage() {
@@ -98,6 +101,11 @@ OPTIONS:
   --allow-ulp-attach         do not block setsockopt(SOL_TCP, TCP_ULP, ...)
                              (weakens the guard; only needed for SMC or
                              explicit md5sig ULP users)
+  --allow-user NAME          exempt a host user account, resolved to its
+                             uid on this node at startup (repeatable).
+                             Names that do not resolve are logged and stay
+                             blocked; restart the guard after adding or
+                             renumbering an account
   -h, --help                 show this help
 
 Default policy is equivalent to the upstream mitigation (module blacklist):
@@ -115,6 +123,10 @@ fn parse_args() -> Result<Config> {
             "--monitor" => cfg.mode = MODE_MONITOR,
             "--allow-root" => cfg.mode = MODE_ALLOW_HOST_ROOT,
             "--allow-ulp-attach" => cfg.flags |= FLAG_ALLOW_TCP_ULP,
+            "--allow-user" => {
+                let name = args.next().context("--allow-user needs a NAME")?;
+                cfg.allow_users.push(name);
+            }
             "--allow-cgroup" => {
                 let path = args.next().context("--allow-cgroup needs a PATH")?;
                 let id = std::fs::metadata(&path)
@@ -130,6 +142,32 @@ fn parse_args() -> Result<Config> {
         }
     }
     Ok(cfg)
+}
+
+/// Resolve a user name to its host uid through NSS (`/etc/passwd`, sssd,
+/// LDAP, ...), as configured on this node. `Ok(None)` means no such user.
+fn lookup_uid(name: &str) -> Result<Option<u32>> {
+    let cname = std::ffi::CString::new(name)
+        .with_context(|| format!("user name {name:?} contains a NUL byte"))?;
+    let mut buf = vec![0 as libc::c_char; 4096];
+    loop {
+        // SAFETY: zeroed passwd is a valid out-parameter; buf outlives the
+        // call and we only read pw_uid, which does not point into buf.
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let rc = unsafe {
+            libc::getpwnam_r(cname.as_ptr(), &mut pwd, buf.as_mut_ptr(), buf.len(), &mut result)
+        };
+        match rc {
+            0 if result.is_null() => return Ok(None),
+            0 => return Ok(Some(pwd.pw_uid)),
+            libc::ERANGE if buf.len() < 1 << 20 => buf.resize(buf.len() * 2, 0),
+            e => {
+                return Err(std::io::Error::from_raw_os_error(e))
+                    .with_context(|| format!("looking up user {name:?}"));
+            }
+        }
+    }
 }
 
 fn opt_name(level: u32, optname: u32) -> String {
@@ -296,12 +334,38 @@ fn run(cfg: &Config) -> Result<()> {
 
     if !cfg.allow_cgroups.is_empty() {
         let mut cgroups: HashMap<_, u64, u8> = HashMap::try_from(
-            bpf.take_map("CGROUP_ALLOW")
+            // Borrow, don't take: a taken map is closed when dropped, and
+            // the program (loaded below) needs its fd to still be open.
+            bpf.map_mut("CGROUP_ALLOW")
                 .context("CGROUP_ALLOW map missing from object")?,
         )
         .map_err(|e| anyhow::anyhow!("CGROUP_ALLOW map: {e}"))?;
         for id in &cfg.allow_cgroups {
             cgroups.insert(id, &1u8, 0).context("writing CGROUP_ALLOW")?;
+        }
+    }
+
+    // Resolve exempt users on this node. A name that does not resolve (typo,
+    // account not provisioned here, directory service down at boot) is
+    // logged and skipped: that user stays blocked and the guard still
+    // attaches, rather than leaving the whole host unguarded.
+    if !cfg.allow_users.is_empty() {
+        let mut uids: HashMap<_, u32, u8> = HashMap::try_from(
+            // Borrow, don't take: a taken map is closed when dropped, and
+            // the program (loaded below) needs its fd to still be open.
+            bpf.map_mut("UID_ALLOW")
+                .context("UID_ALLOW map missing from object")?,
+        )
+        .map_err(|e| anyhow::anyhow!("UID_ALLOW map: {e}"))?;
+        for name in &cfg.allow_users {
+            match lookup_uid(name) {
+                Ok(Some(uid)) => {
+                    uids.insert(uid, &1u8, 0).context("writing UID_ALLOW")?;
+                    println!("exempt user: {name} (uid {uid})");
+                }
+                Ok(None) => eprintln!("warning: --allow-user {name:?}: no such user on this node; it stays blocked"),
+                Err(e) => eprintln!("warning: --allow-user {name:?}: {e:#}; it stays blocked"),
+            }
         }
     }
 
@@ -348,6 +412,7 @@ fn run(cfg: &Config) -> Result<()> {
                 DEC_BLOCKED => "BLOCKED",
                 DEC_ALLOW_ROOT => "ALLOWED-root",
                 DEC_ALLOW_CGROUP => "ALLOWED-cgroup",
+                DEC_ALLOW_USER => "ALLOWED-user",
                 _ => "ALLOWED-?",
             };
             println!(

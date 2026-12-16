@@ -21,7 +21,7 @@ fn embedded_object_has_expected_program_and_maps() {
         "expected a 'block_ktls' program, found {progs:?}"
     );
 
-    for map in ["CONFIG", "CGROUP_ALLOW", "STATS", "EVENTS"] {
+    for map in ["CONFIG", "CGROUP_ALLOW", "UID_ALLOW", "STATS", "EVENTS"] {
         assert!(obj.maps.contains_key(map), "missing map {map}");
     }
 }

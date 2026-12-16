@@ -74,7 +74,8 @@ if b1 or b2:
     sys.exit(0)  # at least one entry point is refused by the guard
 print("  WARNING: neither kTLS entry point was refused.")
 print("  If a guard is loaded, check its mode (--monitor / --allow-cgroup /")
-print("  --allow-root) - or the module may not be loadable on this host at all.")
+print("  --allow-root / --allow-user) - or the module may not be")
+print("  loadable on this host at all.")
 sys.exit(1)
 PY
 
