@@ -360,7 +360,7 @@ fn run(cfg: &Config) -> Result<()> {
         for name in &cfg.allow_users {
             match lookup_uid(name) {
                 Ok(Some(uid)) => {
-                    uids.insert(uid, &1u8, 0).context("writing UID_ALLOW")?;
+                    uids.insert(&uid, &1u8, 0).context("writing UID_ALLOW")?;
                     println!("exempt user: {name} (uid {uid})");
                 }
                 Ok(None) => eprintln!("warning: --allow-user {name:?}: no such user on this node; it stays blocked"),
