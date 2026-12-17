@@ -47,7 +47,7 @@ except Exception:
     pass
 
 SOL_TCP, TCP_ULP = 6, 31
-SOL_TLS, TLS_TX = 279, 1
+SOL_TLS, TLS_TX = 282, 1
 failed = []
 
 def probe(name, fd, level, opt, val):
