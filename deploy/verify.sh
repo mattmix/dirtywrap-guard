@@ -70,9 +70,20 @@ s2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 b2 = probe("setsockopt(SOL_TLS, TLS_TX, ...)", s2.fileno(), SOL_TLS, TLS_TX, b"\x00" * 34)
 s2.close()
 
-if b1 or b2:
-    sys.exit(0)  # at least one entry point is refused by the guard
-print("  WARNING: neither kTLS entry point was refused.")
+# The SOL_TLS probe decides: the guard refuses it in every blocking mode.
+# TCP_ULP is informational, since --allow-ulp-attach lets it through by
+# design, so a blocked TCP_ULP alone must not count as protected.
+if b2:
+    if not b1:
+        print("  note: TCP_ULP attach was not refused (--allow-ulp-attach?);")
+        print("  SOL_TLS key install is still blocked.")
+    sys.exit(0)
+if b1:
+    print("  WARNING: TCP_ULP attach was refused but SOL_TLS was NOT.")
+    print("  The guard is not blocking kTLS key install; it may be an old")
+    print("  build - upgrade and restart the dirtywrap-guard service.")
+else:
+    print("  WARNING: neither kTLS entry point was refused.")
 print("  If a guard is loaded, check its mode (--monitor / --allow-cgroup /")
 print("  --allow-root / --allow-user) - or the module may not be")
 print("  loadable on this host at all.")

@@ -35,7 +35,7 @@
 %endif
 
 Name:           dirtywrap-guard
-Version:        0.2.0
+Version:        0.3.0
 Release:        2%{?dist}
 Summary:        eBPF LSM mitigation for CVE-2026-145930 ("Dirty Wrap" kTLS local root)
 
@@ -120,6 +120,22 @@ install -D -m 0644 deploy/dirtywrap-guard.service \
 sed -i 's|/usr/local/bin/|%{_bindir}/|' \
   %{buildroot}%{_unitdir}/dirtywrap-guard.service
 install -D -m 0644 deploy/verify.sh %{buildroot}%{_datadir}/dirtywrap-guard/verify.sh
+
+%post
+%systemd_post dirtywrap-guard.service
+
+%preun
+%systemd_preun dirtywrap-guard.service
+
+# Restart on upgrade: the running agent holds the old eBPF program, so a
+# fixed package protects nothing until the service is restarted.
+%postun
+%systemd_postun_with_restart dirtywrap-guard.service
+
+# Packages before 0.3.0 shipped no scriptlets, and on upgrade it is the OLD
+# package's postun that runs, so the restart above never fires for them.
+%triggerpostun -- %{name} < 0.3.0
+systemctl try-restart dirtywrap-guard.service >/dev/null 2>&1 || :
 
 %files
 %license LICENSE-MIT LICENSE-APACHE
